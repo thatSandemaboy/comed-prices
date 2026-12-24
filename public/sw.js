@@ -1,6 +1,6 @@
 // Service Worker for ComEd Hourly Pricing PWA
 
-const CACHE_NAME = 'comed-prices-v1';
+const CACHE_NAME = 'comed-prices-v2';
 const STATIC_ASSETS = [
   '/',
   '/manifest.json',

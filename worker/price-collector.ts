@@ -3,7 +3,8 @@
 
 import cron from 'node-cron';
 import { fetchAndStorePrices, getCurrentHourAverage } from '../src/lib/comed-server';
-import { getDayAheadPredictions } from '../src/lib/comed-api';
+import { getDayAheadPrices } from '../src/lib/comed-api';
+import { chicagoMidnight } from '../src/lib/time';
 import { checkAndNotify } from '../src/lib/notifications';
 import { insertDayAheadPrediction, updateHourlyStats } from '../src/lib/db';
 
@@ -38,9 +39,9 @@ async function collectPrices() {
 async function collectDayAhead() {
   try {
     log('Fetching day-ahead predictions...');
-    const predictions = await getDayAheadPredictions();
+    const predictions = await getDayAheadPrices(chicagoMidnight(Date.now(), 1));
 
-    if (!predictions || predictions.length === 0) {
+    if (predictions.length === 0) {
       log('No day-ahead predictions available');
       return;
     }

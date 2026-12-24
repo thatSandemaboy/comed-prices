@@ -12,8 +12,8 @@ export async function fetchAndStorePrices() {
   // Get the latest stored timestamp to avoid duplicates
   const latest = getLatestPrice();
   const startDate = latest
-    ? new Date(latest.timestamp * 1000)
-    : new Date(Date.now() - 24 * 60 * 60 * 1000); // Default to last 24 hours
+    ? latest.timestamp * 1000
+    : Date.now() - 24 * 60 * 60 * 1000; // Default to last 24 hours
 
   const prices = await get5MinutePrices(startDate);
 
