@@ -4,7 +4,7 @@ import PWARegister from '@/components/PWARegister';
 
 export const metadata: Metadata = {
   title: 'ComEd Hourly Pricing',
-  description: 'Real-time ComEd electricity prices, alerts, and best-time recommendations',
+  description: 'The price of electricity in northern Illinois right now, and the cheapest hour to charge the car or run the laundry.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
@@ -16,7 +16,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
     { media: '(prefers-color-scheme: dark)', color: '#09090b' },

@@ -1,23 +1,21 @@
 # ComEd Hourly Pricing App
 
-A Progressive Web App that tracks real-time ComEd hourly electricity prices, sends price alerts, and recommends better times for high-energy activities.
+Shows the price of electricity on ComEd's Hourly Pricing plan right now, and works out the cheapest time to charge the car, run the laundry or heat the water. Live at [comed-three.vercel.app](https://comed-three.vercel.app).
 
 ## Why This Exists
 
-ComEd hourly pricing rewards people who can shift flexible electricity usage away from expensive periods. This app turns a noisy real-time price feed into a practical decision surface: current price, recent trend, day-ahead signal, and recommendations for appliances like laundry, dishwashers, and EV charging.
+ComEd hourly pricing rewards people who can shift flexible electricity use away from expensive hours. This app turns a noisy price feed into one answer: when to press start, and what waiting saves.
 
 ## Features
 
-- **Live Price Dashboard**: Real-time electricity prices with color-coded indicators (green = cheap, yellow = normal, red = expensive)
-- **24-Hour Price Chart**: Visual history of price fluctuations
-- **Best Time Recommendations**: AI-powered suggestions for when to run appliances (laundry, EV charging, dishwasher, etc.)
-- **Price Alerts**: Get notified via email or push notification when prices drop below your threshold
-- **Day-Ahead Predictions**: See tomorrow's expected prices (when available)
-- **PWA Support**: Install on your phone, works offline
+- **Price now**: the current hour's price, with today's low, average and high
+- **Planner**: pick an appliance, or enter your own hours and kWh, and see the cheapest start in the next 24 hours, its cost, and what starting now would cost instead
+- **Day-ahead forecast**: market prices for the rest of today, and for tomorrow once they are published in the afternoon
+- **Calendar reminder**: a calendar file with an alarm at the chosen start time, with no account needed
+- **30-day price map**: every hour of the last month, including the hours when the price fell below zero
+- **PWA**: installs on a phone, and shows the last loaded prices when offline
 
-## Portfolio Note
-
-This is a practical local-utility product: real data ingestion, user-facing recommendations, background collection, alerts, and a PWA frontend. The repo is useful as evidence of turning a public data source into a small decision-support product.
+Price alerts by email and push exist in the code but are not finished, so the site does not offer them.
 
 ## Quick Start
 
@@ -31,7 +29,10 @@ mkdir -p data
 # Start development server
 npm run dev
 
-# In another terminal, start the background worker
+# Run the tests
+npm test
+
+# Optional: collect prices into SQLite
 npm run worker
 ```
 
@@ -57,77 +58,31 @@ VAPID_PRIVATE_KEY=
 VAPID_SUBJECT=mailto:admin@example.com
 ```
 
-## Architecture
+## How It Works
 
-```
-┌─────────────────────────────────────────────────────┐
-│              Next.js PWA (Frontend)                 │
-│  - Live price dashboard                             │
-│  - Day-ahead predictions chart                      │
-│  - Best-time recommendations                        │
-│  - Alert configuration                              │
-└─────────────────────────────────────────────────────┘
-                        │
-┌─────────────────────────────────────────────────────┐
-│            Next.js API Routes (Backend)             │
-│  GET /api/price/current                             │
-│  GET /api/price/history                             │
-│  GET /api/price/day-ahead                           │
-│  GET /api/analysis/best-times                       │
-│  POST /api/alerts/subscribe                         │
-└─────────────────────────────────────────────────────┘
-                        │
-┌─────────────────────────────────────────────────────┐
-│          Background Worker (Node.js cron)           │
-│  - Collects prices every 5 minutes                  │
-│  - Checks alert thresholds                          │
-│  - Fetches day-ahead predictions daily              │
-└─────────────────────────────────────────────────────┘
-                        │
-┌─────────────────────────────────────────────────────┐
-│               SQLite Database                       │
-│  - prices (5-minute historical data)                │
-│  - day_ahead_predictions                            │
-│  - users, alerts, push_subscriptions                │
-│  - hourly_stats (pre-computed for analysis)         │
-└─────────────────────────────────────────────────────┘
-```
+The page and `GET /api/board` both call `getBoard()` in `src/lib/board.ts`, which reads ComEd's feeds and fills each hour with the best price available:
 
-## API Endpoints
+1. The measured 5-minute prices, averaged over the hour
+2. The day-ahead market price
+3. The median for the same hour on the same kind of day (weekday or weekend) over the last 30 days
 
-### GET /api/price/current
-Returns the current electricity price.
+Two details are easy to get wrong:
 
-```json
-{
-  "current": {
-    "price": 2.5,
-    "timestamp": 1707764700000,
-    "color": "green"
-  },
-  "today": {
-    "min": 1.8,
-    "max": 6.2,
-    "avg": 3.4
-  }
-}
-```
+- **Hours are Chicago hours.** Servers run on UTC, so all clock math goes through `src/lib/time.ts`.
+- **The day-ahead feed labels each hour by its end**, as ComEd's own tables do. `parseDayAhead` moves it back an hour to line up with the 5-minute prices. The feed is the undocumented one behind ComEd's charts.
 
-### GET /api/price/history?hours=24
-Returns historical prices.
+The dashboard needs no database. The optional worker in `worker/` collects prices into SQLite every 5 minutes and checks alerts.
 
-### GET /api/price/day-ahead
-Returns day-ahead predictions (when available).
+## API
 
-### GET /api/analysis/best-times?activity=laundry
-Returns recommended times for running appliances.
+- `GET /api/board`: current price, today's range, and hourly prices from 4 hours ago to 35 hours ahead
+- `GET /api/reminder?activity=laundry&start=<epoch ms>&minutes=90`: a calendar file
 
 ## Tech Stack
 
-- **Framework**: Next.js 14+ with TypeScript
-- **Database**: SQLite (via better-sqlite3)
+- **Framework**: Next.js 16 with TypeScript
+- **Database**: SQLite (via better-sqlite3), for the worker only
 - **Notifications**: Web Push API + Resend (email)
-- **Charts**: Recharts
 - **Styling**: Tailwind CSS
 
 ## Deployment
@@ -145,18 +100,11 @@ npm run build
 npm run worker
 ```
 
-## Price Understanding
+## Price Levels
 
-ComEd's hourly pricing typically follows these patterns:
-
-- **Cheapest**: 2-5 AM (overnight)
-- **Most Expensive**: 5-8 PM (evening peak)
-- **Weekends**: Generally lower than weekdays
-
-Price levels:
-- **< 3¢/kWh**: Excellent - run high-energy appliances
-- **3-6¢/kWh**: Normal
-- **> 6¢/kWh**: High - delay if possible
+- **Under 3¢/kWh**: cheap
+- **3 to 6¢/kWh**: average
+- **Over 6¢/kWh**: expensive
 
 ## License
 

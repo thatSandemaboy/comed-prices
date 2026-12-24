@@ -1,173 +1,82 @@
-// ComEd Hourly Pricing API Client
-// API Docs: https://hourlypricing.comed.com/hp-api/
+// ComEd Hourly Pricing API client
+// Docs: https://hourlypricing.comed.com/hp-api/
+
+import { HOUR_MS, chicago, dayKey, fromChicago } from './time';
 
 const BASE_URL = 'https://hourlypricing.comed.com';
+const TIMEOUT_MS = 8000;
 
 export interface PricePoint {
   millisUTC: number;
   price: number;
 }
 
-export interface CurrentHourAverage {
-  millisUTC: number;
-  price: number;
-}
-
-/**
- * Get the current hour average price
- * API: https://hourlypricing.comed.com/api?type=currenthouraverage
- */
-export async function getCurrentHourAverage(): Promise<CurrentHourAverage> {
-  const response = await fetch(`${BASE_URL}/api?type=currenthouraverage`, {
-    next: { revalidate: 60 }, // Cache for 60 seconds
+async function request(path: string, cache: RequestCache): Promise<Response> {
+  const response = await fetch(`${BASE_URL}${path}`, {
+    cache,
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch current hour average: ${response.status}`);
-  }
-
-  const data = await response.json();
-  // Response format: [{"millisUTC":"1707764400000","price":"2.3"}]
-  if (!Array.isArray(data) || data.length === 0) {
-    throw new Error('Invalid response format from current hour average API');
-  }
-
-  return {
-    millisUTC: parseInt(data[0].millisUTC),
-    price: parseFloat(data[0].price),
-  };
+  if (!response.ok) throw new Error(`ComEd API error ${response.status} for ${path}`);
+  return response;
 }
 
-/**
- * Get 5-minute price data
- * API: https://hourlypricing.comed.com/api?type=5minutefeed
- * Optional: &datestart=YYYYMMDDHHMM&dateend=YYYYMMDDHHMM
- */
+function parsePoints(data: unknown): PricePoint[] {
+  if (!Array.isArray(data)) throw new Error('Unexpected response from the ComEd API');
+  return data
+    .map((item: { millisUTC: string; price: string }) => ({
+      millisUTC: Number(item.millisUTC),
+      price: Number(item.price),
+    }))
+    .filter((p) => Number.isFinite(p.millisUTC) && Number.isFinite(p.price))
+    .sort((a, b) => a.millisUTC - b.millisUTC);
+}
+
+/** Average price of the current hour so far. */
+export async function getCurrentHourAverage(): Promise<PricePoint> {
+  const response = await request('/api?type=currenthouraverage', 'no-store');
+  const [point] = parsePoints(await response.json());
+  if (!point) throw new Error('ComEd returned no current price');
+  return point;
+}
+
+/** 5-minute prices, oldest first. Without dates ComEd returns the last 24 hours. */
 export async function get5MinutePrices(
-  dateStart?: Date,
-  dateEnd?: Date
+  start?: number,
+  end?: number,
+  cache: RequestCache = 'no-store'
 ): Promise<PricePoint[]> {
-  let url = `${BASE_URL}/api?type=5minutefeed`;
+  let path = '/api?type=5minutefeed';
+  if (start !== undefined) path += `&datestart=${formatApiDate(start)}`;
+  if (end !== undefined) path += `&dateend=${formatApiDate(end)}`;
+  const response = await request(path, cache);
+  return parsePoints(await response.json());
+}
 
-  if (dateStart) {
-    url += `&datestart=${formatApiDate(dateStart)}`;
-  }
-  if (dateEnd) {
-    url += `&dateend=${formatApiDate(dateEnd)}`;
-  }
+/**
+ * Day-ahead market prices for the Chicago day that contains `day`, one per hour.
+ * This is the feed behind the charts on ComEd's own site. It is undocumented, and
+ * it is empty until the market results for that day are in.
+ */
+export async function getDayAheadPrices(day: number): Promise<PricePoint[]> {
+  const response = await request(`/rrtp/ServletFeed?type=daynexttoday&date=${dayKey(day)}`, 'no-store');
+  return parseDayAhead(await response.text());
+}
 
-  const response = await fetch(url, {
-    next: { revalidate: 60 }, // Cache for 60 seconds
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch 5-minute prices: ${response.status}`);
-  }
-
-  const data = await response.json();
-  // Response format: [{"millisUTC":"1707764700000","price":"2.3"}, ...]
-  if (!Array.isArray(data)) {
-    throw new Error('Invalid response format from 5-minute feed API');
-  }
-
-  return data.map((item: { millisUTC: string; price: string }) => ({
-    millisUTC: parseInt(item.millisUTC),
-    price: parseFloat(item.price),
+// The feed is JavaScript, not JSON: [[Date.UTC(2026,11,24,0,0,0), 2.1], ...]
+// The Date.UTC arguments are Chicago wall time, with months counted from 0, and
+// they name the END of the hour, as ComEd's own tables do. We label hours by start.
+export function parseDayAhead(text: string): PricePoint[] {
+  const rows = text.matchAll(
+    /Date\.UTC\((\d+),\s*(\d+),\s*(\d+),\s*(\d+)[^)]*\)\s*,\s*(-?\d*\.?\d+)/g
+  );
+  return Array.from(rows, ([, year, month, date, hour, price]) => ({
+    millisUTC: fromChicago(Number(year), Number(month) + 1, Number(date), Number(hour)) - HOUR_MS,
+    price: Number(price),
   }));
 }
 
-/**
- * Get hourly average prices (historical)
- * API: https://hourlypricing.comed.com/api?type=hourlyaverage
- * Returns: hourly averages for specified date range (up to 90+ days)
- */
-export async function getHourlyAverages(
-  dateStart?: Date,
-  dateEnd?: Date
-): Promise<PricePoint[]> {
-  let url = `${BASE_URL}/api?type=hourlyaverage`;
-
-  if (dateStart) {
-    url += `&datestart=${formatApiDate(dateStart)}`;
-  }
-  if (dateEnd) {
-    url += `&dateend=${formatApiDate(dateEnd)}`;
-  }
-
-  const response = await fetch(url, {
-    next: { revalidate: 300 }, // Cache for 5 minutes
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch hourly averages: ${response.status}`);
-  }
-
-  const data = await response.json();
-  if (!Array.isArray(data)) {
-    throw new Error('Invalid response format from hourly average API');
-  }
-
-  return data.map((item: { millisUTC: string; price: string }) => ({
-    millisUTC: parseInt(item.millisUTC),
-    price: parseFloat(item.price),
-  }));
-}
-
-/**
- * Get day-ahead predictions (undocumented API - may not always work)
- * Based on research, this fetches predictions from ComEd's internal data
- */
-export async function getDayAheadPredictions(): Promise<PricePoint[] | null> {
-  try {
-    // Try the undocumented day-ahead endpoint
-    const response = await fetch(`${BASE_URL}/api?type=daynexttocome`, {
-      next: { revalidate: 3600 }, // Cache for 1 hour
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const data = await response.json();
-    if (!Array.isArray(data) || data.length === 0) {
-      return null;
-    }
-
-    return data.map((item: { millisUTC: string; price: string }) => ({
-      millisUTC: parseInt(item.millisUTC),
-      price: parseFloat(item.price),
-    }));
-  } catch {
-    // Day-ahead API is undocumented, may not always work
-    return null;
-  }
-}
-
-/**
- * Format date for ComEd API (YYYYMMDDHHMM format)
- */
-function formatApiDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  const hour = String(date.getHours()).padStart(2, '0');
-  const minute = String(date.getMinutes()).padStart(2, '0');
-  return `${year}${month}${day}${hour}${minute}`;
-}
-
-/**
- * Get price color based on value (for UI display)
- * Green = cheap, Yellow = moderate, Red = expensive
- */
-export function getPriceColor(price: number): 'green' | 'yellow' | 'red' {
-  if (price < 3) return 'green';
-  if (price < 6) return 'yellow';
-  return 'red';
-}
-
-/**
- * Format price for display (e.g., "2.5¢/kWh")
- */
-export function formatPrice(price: number): string {
-  return `${price.toFixed(1)}¢/kWh`;
+/** ComEd reads dates as YYYYMMDDhhmm in Chicago time. */
+function formatApiDate(ms: number): string {
+  const { hour, minute } = chicago(ms);
+  return `${dayKey(ms)}${String(hour).padStart(2, '0')}${String(minute).padStart(2, '0')}`;
 }

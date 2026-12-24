@@ -1,7 +1,7 @@
 {
   "name": "ComEd Hourly Pricing",
   "short_name": "ComEd Prices",
-  "description": "Real-time ComEd electricity prices with alerts and best-time recommendations",
+  "description": "The ComEd hourly price right now, and the cheapest hour to run the big stuff",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
